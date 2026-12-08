@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS profiles (
  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  phone TEXT DEFAULT '', degree TEXT DEFAULT '', college TEXT DEFAULT '',
- graduation_year INTEGER, skills TEXT DEFAULT '', about TEXT DEFAULT '', resume_url TEXT DEFAULT ''
+ graduation_year INTEGER, cgpa REAL DEFAULT NULL, skills TEXT DEFAULT '', about TEXT DEFAULT '', resume_url TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS jobs (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,6 +57,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_id);
 CREATE INDEX IF NOT EXISTS idx_apps_job ON applications(job_id);
 CREATE INDEX IF NOT EXISTS idx_apps_student ON applications(student_id);
 `);
+const profileColumns = db.pragma("table_info(profiles)").map(column => column.name);
+if (!profileColumns.includes("cgpa")) db.exec("ALTER TABLE profiles ADD COLUMN cgpa REAL DEFAULT NULL");
 const seedCount = db.prepare("SELECT COUNT(*) AS n FROM jobs").get().n;
 if (!seedCount) {
  const seed = [
@@ -144,7 +146,7 @@ app.delete("/api/jobs/:id",requireRole("company"),(req,res)=>{
 });
 app.get("/api/profile",requireRole("student"),(req,res)=>{
  const p=db.prepare("SELECT name,email FROM users WHERE id=?").get(req.session.user.id);
- const profile=db.prepare("SELECT phone,degree,college,graduation_year AS graduationYear,skills,about,resume_url AS resumeUrl FROM profiles WHERE user_id=?").get(req.session.user.id);
+ const profile=db.prepare("SELECT phone,degree,college,graduation_year AS graduationYear,cgpa,skills,about,resume_url AS resumeUrl FROM profiles WHERE user_id=?").get(req.session.user.id);
  res.json({profile:{...p,...profile}});
 });
 app.put("/api/profile",requireRole("student"),(req,res)=>{
@@ -155,10 +157,12 @@ app.put("/api/profile",requireRole("student"),(req,res)=>{
  if(duplicate)return res.status(409).json({error:"That email is already used by another account."});
  const year=Number(b.graduationYear)||null;
  if(year&& (year<2000||year>2040))return res.status(400).json({error:"Enter a valid graduation year."});
+ const cgpa=b.cgpa===""||b.cgpa==null?null:Number(b.cgpa);
+ if(cgpa!==null&&(!Number.isFinite(cgpa)||cgpa<0||cgpa>10))return res.status(400).json({error:"Enter a CGPA between 0 and 10."});
  db.prepare("UPDATE users SET name=?,email=? WHERE id=?").run(name,email,req.session.user.id);
- db.prepare(`INSERT INTO profiles(user_id,phone,degree,college,graduation_year,skills,about,resume_url)
- VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET phone=excluded.phone,degree=excluded.degree,college=excluded.college,graduation_year=excluded.graduation_year,skills=excluded.skills,about=excluded.about,resume_url=excluded.resume_url`)
- .run(req.session.user.id,clean(b.phone).slice(0,30),clean(b.degree).slice(0,100),clean(b.college).slice(0,150),year,clean(b.skills).slice(0,500),clean(b.about).slice(0,2000),clean(b.resumeUrl).slice(0,500));
+ db.prepare(`INSERT INTO profiles(user_id,phone,degree,college,graduation_year,cgpa,skills,about,resume_url)
+ VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET phone=excluded.phone,degree=excluded.degree,college=excluded.college,graduation_year=excluded.graduation_year,cgpa=excluded.cgpa,skills=excluded.skills,about=excluded.about,resume_url=excluded.resume_url`)
+ .run(req.session.user.id,clean(b.phone).slice(0,30),clean(b.degree).slice(0,100),clean(b.college).slice(0,150),year,cgpa,clean(b.skills).slice(0,500),clean(b.about).slice(0,2000),clean(b.resumeUrl).slice(0,500));
  req.session.user.name=name;req.session.user.email=email;
  res.json({ok:true});
 });
