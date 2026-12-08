@@ -16,7 +16,7 @@ if (isProduction && !process.env.SESSION_SECRET) throw new Error("SESSION_SECRET
 app.disable("x-powered-by");
 if (isProduction) app.set("trust proxy", 1);
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "30kb" }));
+app.use(express.json({ limit: "5mb" }));
 app.use(express.urlencoded({ extended: false, limit: "10kb" }));
 
 const db = new Database(process.env.DB_FILE || path.join(__dirname, "careerlaunch.sqlite"));
@@ -35,14 +35,14 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS profiles (
  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  phone TEXT DEFAULT '', degree TEXT DEFAULT '', college TEXT DEFAULT '',
- graduation_year INTEGER, cgpa REAL DEFAULT NULL, skills TEXT DEFAULT '', about TEXT DEFAULT '', resume_url TEXT DEFAULT ''
+ graduation_year INTEGER, cgpa REAL DEFAULT NULL, skills TEXT DEFAULT '', about TEXT DEFAULT '', resume_url TEXT DEFAULT '', resume_pdf BLOB DEFAULT NULL, resume_pdf_name TEXT DEFAULT NULL
 );
 CREATE TABLE IF NOT EXISTS jobs (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
  title TEXT NOT NULL, company TEXT NOT NULL, location TEXT NOT NULL,
  type TEXT NOT NULL CHECK(type IN ('Full-time','Internship')),
- salary TEXT DEFAULT '', skills TEXT DEFAULT '', description TEXT NOT NULL,
+ salary TEXT DEFAULT '', skills TEXT DEFAULT '', description TEXT NOT NULL, min_cgpa REAL DEFAULT NULL,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS applications (
@@ -59,6 +59,10 @@ CREATE INDEX IF NOT EXISTS idx_apps_student ON applications(student_id);
 `);
 const profileColumns = db.pragma("table_info(profiles)").map(column => column.name);
 if (!profileColumns.includes("cgpa")) db.exec("ALTER TABLE profiles ADD COLUMN cgpa REAL DEFAULT NULL");
+if (!profileColumns.includes("resume_pdf")) db.exec("ALTER TABLE profiles ADD COLUMN resume_pdf BLOB DEFAULT NULL");
+if (!profileColumns.includes("resume_pdf_name")) db.exec("ALTER TABLE profiles ADD COLUMN resume_pdf_name TEXT DEFAULT NULL");
+const jobColumns = db.pragma("table_info(jobs)").map(column => column.name);
+if (!jobColumns.includes("min_cgpa")) db.exec("ALTER TABLE jobs ADD COLUMN min_cgpa REAL DEFAULT NULL");
 const seedCount = db.prepare("SELECT COUNT(*) AS n FROM jobs").get().n;
 if (!seedCount) {
  const seed = [
@@ -126,17 +130,19 @@ app.get("/api/me",requireAuth,(req,res)=>res.json({user:req.session.user}));
 app.post("/api/logout",requireAuth,(req,res)=>req.session.destroy(err=>{if(err)return res.status(500).json({error:"Could not sign out."});res.clearCookie("careerlaunch.sid",{httpOnly:true,sameSite:"lax",secure:isProduction});res.json({ok:true})}));
 
 app.get("/api/jobs",(req,res)=>{
- const rows=db.prepare(`SELECT j.id,j.owner_id,j.title,j.company,j.location,j.type,j.salary,j.skills,j.description,j.created_at,
+ const rows=db.prepare(`SELECT j.id,j.owner_id,j.title,j.company,j.location,j.type,j.salary,j.skills,j.description,j.min_cgpa AS minCgpa,j.created_at,
  (SELECT COUNT(*) FROM applications a WHERE a.job_id=j.id) AS applicant_count
  FROM jobs j ORDER BY j.created_at DESC,j.id DESC`).all();
  res.json({jobs:rows.map(r=>({...r,skills:r.skills.split(",").map(x=>x.trim()).filter(Boolean)}))});
 });
 app.post("/api/jobs",requireRole("company"),(req,res)=>{
  const b=req.body,title=clean(b.title),location=clean(b.location),type=clean(b.type),description=clean(b.description);
+ const minCgpa=b.minCgpa===""||b.minCgpa==null?null:Number(b.minCgpa);
+ if(minCgpa!==null&&(!Number.isFinite(minCgpa)||minCgpa<0||minCgpa>10))return res.status(400).json({error:"Enter a minimum CGPA between 0 and 10."});
  const company=req.session.user.companyName;
  if(title.length<3||title.length>120||location.length<2||location.length>100||description.length<10||description.length>3000||!["Full-time","Internship"].includes(type))return res.status(400).json({error:"Check the job title, location, job type and description."});
  const skills=Array.isArray(b.skills)?b.skills.map(clean).filter(Boolean).slice(0,15).join(", "):clean(b.skills).slice(0,300);
- const info=db.prepare("INSERT INTO jobs(owner_id,title,company,location,type,salary,skills,description) VALUES(?,?,?,?,?,?,?,?)").run(req.session.user.id,title,company,location,type,clean(b.salary).slice(0,60),skills,description);
+ const info=db.prepare("INSERT INTO jobs(owner_id,title,company,location,type,salary,skills,description,min_cgpa) VALUES(?,?,?,?,?,?,?,?,?)").run(req.session.user.id,title,company,location,type,clean(b.salary).slice(0,60),skills,description,minCgpa);
  res.status(201).json({id:info.lastInsertRowid});
 });
 app.delete("/api/jobs/:id",requireRole("company"),(req,res)=>{
@@ -146,8 +152,8 @@ app.delete("/api/jobs/:id",requireRole("company"),(req,res)=>{
 });
 app.get("/api/profile",requireRole("student"),(req,res)=>{
  const p=db.prepare("SELECT name,email FROM users WHERE id=?").get(req.session.user.id);
- const profile=db.prepare("SELECT phone,degree,college,graduation_year AS graduationYear,cgpa,skills,about,resume_url AS resumeUrl FROM profiles WHERE user_id=?").get(req.session.user.id);
- res.json({profile:{...p,...profile}});
+ const profile=db.prepare("SELECT phone,degree,college,graduation_year AS graduationYear,cgpa,skills,about,resume_url AS resumeUrl,resume_pdf_name AS resumePdfName FROM profiles WHERE user_id=?").get(req.session.user.id);
+ res.json({profile:{...p,...profile,hasResumePdf:Boolean(profile?.resumePdfName)}});
 });
 app.put("/api/profile",requireRole("student"),(req,res)=>{
  const b=req.body;
@@ -166,11 +172,26 @@ app.put("/api/profile",requireRole("student"),(req,res)=>{
  req.session.user.name=name;req.session.user.email=email;
  res.json({ok:true});
 });
+app.post("/api/profile/resume",requireRole("student"),(req,res)=>{
+ const fileName=clean(req.body.fileName).replace(/[^\w.-]/g,"_").slice(0,120);
+ const encoded=String(req.body.data||"");
+ if(!fileName||!fileName.toLowerCase().endsWith(".pdf")||!encoded||encoded.length>4*1024*1024)return res.status(400).json({error:"Choose a PDF resume no larger than 3 MB."});
+ const pdf=Buffer.from(encoded,"base64");
+ if(pdf.length>3*1024*1024||pdf.subarray(0,5).toString("ascii")!=="%PDF-")return res.status(400).json({error:"The uploaded file is not a valid PDF (maximum 3 MB)."});
+ db.prepare("UPDATE profiles SET resume_pdf=?,resume_pdf_name=? WHERE user_id=?").run(pdf,fileName,req.session.user.id);
+ res.json({ok:true,fileName});
+});
+app.get("/api/profile/resume",requireRole("student"),(req,res)=>{
+ const file=db.prepare("SELECT resume_pdf AS data,resume_pdf_name AS name FROM profiles WHERE user_id=?").get(req.session.user.id);
+ if(!file||!file.data)return res.status(404).json({error:"No PDF resume uploaded."});
+ res.type("application/pdf").set("Content-Disposition",`attachment; filename="${file.name}"`).send(file.data);
+});
 app.post("/api/applications",requireRole("student"),(req,res)=>{
  const jobId=Number(req.body.jobId);
  if(!Number.isInteger(jobId))return res.status(400).json({error:"Invalid job."});
- const job=db.prepare("SELECT id FROM jobs WHERE id=?").get(jobId);
+ const job=db.prepare("SELECT id,min_cgpa FROM jobs WHERE id=?").get(jobId);
  if(!job)return res.status(404).json({error:"This job is no longer available."});
+ if(job.min_cgpa!==null){const profile=db.prepare("SELECT cgpa FROM profiles WHERE user_id=?").get(req.session.user.id);if(profile?.cgpa==null||profile.cgpa<job.min_cgpa)return res.status(403).json({error:`This job requires a minimum CGPA of ${Number(job.min_cgpa).toFixed(2)}.`});}
  try{db.prepare("INSERT INTO applications(job_id,student_id) VALUES(?,?)").run(jobId,req.session.user.id);res.status(201).json({ok:true})}
  catch(e){if(String(e.code).includes("CONSTRAINT"))return res.status(409).json({error:"You have already applied for this job."});throw e}
 });
@@ -180,10 +201,15 @@ app.get("/api/applications",requireRole("student"),(req,res)=>{
  res.json({applications:rows});
 });
 app.get("/api/company/applications",requireRole("company"),(req,res)=>{
- const rows=db.prepare(`SELECT a.id,a.status,a.created_at,j.id AS jobId,j.title AS jobTitle,u.name AS studentName,u.email,p.degree,p.college,p.skills
+ const rows=db.prepare(`SELECT a.id,a.status,a.created_at,j.id AS jobId,j.title AS jobTitle,u.name AS studentName,u.email,p.degree,p.college,p.skills,p.resume_pdf_name AS resumePdfName,p.resume_url AS resumeUrl
  FROM applications a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=a.student_id
  LEFT JOIN profiles p ON p.user_id=u.id WHERE j.owner_id=? ORDER BY a.created_at DESC`).all(req.session.user.id);
  res.json({applications:rows});
+});
+app.get("/api/company/applications/:id/resume",requireRole("company"),(req,res)=>{
+ const file=db.prepare(`SELECT p.resume_pdf AS data,p.resume_pdf_name AS name FROM applications a JOIN jobs j ON j.id=a.job_id LEFT JOIN profiles p ON p.user_id=a.student_id WHERE a.id=? AND j.owner_id=?`).get(Number(req.params.id),req.session.user.id);
+ if(!file||!file.data)return res.status(404).json({error:"No PDF resume was uploaded for this applicant."});
+ res.type("application/pdf").set("Content-Disposition",`attachment; filename="${file.name}"`).send(file.data);
 });
 app.patch("/api/company/applications/:id",requireRole("company"),(req,res)=>{
  const status=clean(req.body.status);
