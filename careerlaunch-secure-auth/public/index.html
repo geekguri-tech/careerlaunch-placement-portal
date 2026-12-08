@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CareerLaunch | Secure Placement Portal</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div id="authView" class="auth-shell">
+ <div class="auth-brand"><span class="logo">CL</span><span>Career<span>Launch</span></span></div>
+ <div class="auth-card">
+  <div class="auth-intro"><p class="eyebrow">YOUR CAREER STARTS HERE</p><h1 id="authTitle">Welcome back</h1><p id="authSubtitle">Sign in to continue to your placement portal.</p></div>
+  <div class="tabs"><button class="tab active" id="loginTab">Sign in</button><button class="tab" id="registerTab">Create account</button></div>
+  <form id="authForm">
+   <div id="nameField" class="field hidden"><label for="name">Full name</label><input id="name" autocomplete="name" minlength="2" maxlength="80" placeholder="Your full name"></div>
+   <div class="field"><label for="email">Email address</label><input id="email" type="email" required autocomplete="email" placeholder="you@example.com"></div>
+   <div id="companyField" class="field hidden"><label for="companyName">Company name</label><input id="companyName" maxlength="100" placeholder="Your company name"></div>
+   <div id="roleField" class="field hidden"><label for="role">Account type</label><select id="role"><option value="student">Student</option><option value="company">Company / Recruiter</option></select></div>
+   <div class="field"><label for="password">Password</label><input id="password" type="password" required minlength="10" autocomplete="current-password" placeholder="At least 10 characters"></div>
+   <p class="form-error" id="authError" role="alert"></p><button class="primary wide" id="authSubmit">Sign in</button>
+  </form>
+  <p class="secure-note">🔒 Your account is protected with password hashing and secure server sessions.</p>
+ </div>
+ <p class="auth-foot">CareerLaunch · Student Career & Placement Portal</p>
+</div>
+
+<div id="appView" class="hidden">
+ <header class="topbar"><a class="brand" href="#"><span class="logo">CL</span>Career<span>Launch</span></a><nav id="navLinks"></nav><div class="top-actions"><span id="accountLabel"></span><button class="outline" id="logoutBtn">Sign out</button></div></header>
+ <main class="container">
+  <div class="welcome"><div><p class="eyebrow" id="roleEyebrow">STUDENT WORKSPACE</p><h1 id="welcomeTitle">Welcome</h1><p class="muted" id="welcomeText"></p></div><span class="date" id="today"></span></div>
+  <section id="studentView" class="hidden">
+   <div class="stats" id="studentStats"></div>
+   <div class="layout"><section class="panel"><div class="panel-head"><div><h2>Explore opportunities</h2><p class="muted">Search and apply for open roles.</p></div></div><div class="filters"><input id="jobSearch" placeholder="Search title, company or skill"><select id="jobType"><option value="">All types</option><option>Full-time</option><option>Internship</option></select></div><div id="jobList" class="job-list"></div></section>
+    <aside class="panel"><div class="panel-head"><div><h2>My profile</h2><p class="muted">Keep your details current.</p></div></div><form id="profileForm" class="form-stack"><label>Full name<input id="pName" required></label><label>Email<input id="pEmail" type="email" required></label><label>Phone<input id="pPhone"></label><label>Degree<input id="pDegree"></label><label>College<input id="pCollege"></label><label>Graduation year<input id="pYear" type="number" min="2000" max="2040"></label><label>Skills<input id="pSkills" placeholder="HTML, CSS, JavaScript"></label><label>About me<textarea id="pAbout" rows="3"></textarea></label><label>Resume URL<input id="pResume" type="url" placeholder="https://..."></label><button class="primary">Save profile</button></form></aside>
+   </div>
+   <section class="panel"><div class="panel-head"><div><h2>My applications</h2><p class="muted">Track your application progress.</p></div></div><div class="table-wrap"><table><thead><tr><th>ROLE</th><th>COMPANY</th><th>APPLIED</th><th>STATUS</th></tr></thead><tbody id="myApplications"></tbody></table></div></section>
+  </section>
+  <section id="companyView" class="hidden">
+   <div class="stats" id="companyStats"></div>
+   <div class="layout"><section class="panel"><div class="panel-head"><div><h2>Publish a job</h2><p class="muted">Create an opportunity for students.</p></div></div><form id="jobForm" class="form-grid"><label>Job title<input id="jTitle" required minlength="3"></label><label>Location<input id="jLocation" required></label><label>Job type<select id="jType"><option>Full-time</option><option>Internship</option></select></label><label>Salary / stipend<input id="jSalary"></label><label class="fullrow">Required skills<input id="jSkills" placeholder="JavaScript, React, CSS"></label><label class="fullrow">Description<textarea id="jDescription" rows="4" required minlength="10"></textarea></label><button class="primary fullrow">Publish job</button></form><div class="panel-head subhead"><div><h2>Your job postings</h2></div></div><div id="companyJobs" class="job-list"></div></section>
+   <section class="panel"><div class="panel-head"><div><h2>Applicants</h2><p class="muted">Review candidates for your openings.</p></div></div><div id="applicantList"></div></section></div>
+  </section>
+  <div id="notice" class="notice" role="status"></div><footer>CareerLaunch · Secure student and recruiter portal</footer>
+ </main>
+</div>
+<script src="/app.js"></script></body></html>
